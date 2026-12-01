@@ -44,7 +44,7 @@ When generating scrapers, protocol clients, JS signers, WebSocket consumers, or 
 
 Repository: `https://github.com/Rockywei1/web-acquisition`
 
-Each command below clones (or fast-forward updates) the skill into `~/.agents/skills/web-acquisition` and links it into the skill directories for **Claude Code**, **Cursor CLI**, **OpenCode CLI**, **Antigravity CLI**, and **Codex CLI**.
+Each one-command installer clones (or fast-forward updates) the skill into `~/.agents/skills/web-acquisition` and installs it across **Claude Code**, **OpenAI Codex CLI**, **Google Gemini CLI**, **Google Antigravity (IDE / App / CLI)**, **Cursor CLI**, and **OpenCode CLI** (symlinks on macOS/Linux; mirrored directories via `robocopy` on Windows).
 
 ### macOS & Linux (One-Command Install)
 
@@ -80,7 +80,7 @@ done
 '
 ```
 
-### Windows PowerShell (One-Command Install via NTFS Junctions)
+### Windows PowerShell
 
 ```powershell
 $ErrorActionPreference = "Stop"
@@ -99,13 +99,14 @@ if (Test-Path (Join-Path $src ".git")) {
 }
 
 $targets = @(
-    "$env:USERPROFILE\.claude\skills\web-acquisition",                 # Claude Code
-    "$env:USERPROFILE\.cursor\skills\web-acquisition",                 # Cursor CLI
-    "$env:USERPROFILE\.config\opencode\skills\web-acquisition",        # OpenCode CLI
-    "$env:USERPROFILE\.gemini\antigravity\skills\web-acquisition",     # Antigravity
-    "$env:USERPROFILE\.gemini\antigravity-cli\skills\web-acquisition", # Antigravity CLI
-    "$env:USERPROFILE\.gemini\config\skills\web-acquisition",          # Antigravity CLI (Global Config)
-    "$env:USERPROFILE\.codex\skills\web-acquisition"                   # Codex CLI
+    "$env:USERPROFILE\.claude\skills\web-acquisition",
+    "$env:USERPROFILE\.codex\skills\web-acquisition",
+    "$env:USERPROFILE\.gemini\skills\web-acquisition",
+    "$env:USERPROFILE\.gemini\antigravity\skills\web-acquisition",
+    "$env:USERPROFILE\.gemini\antigravity-cli\skills\web-acquisition",
+    "$env:USERPROFILE\.gemini\config\skills\web-acquisition",
+    "$env:USERPROFILE\.cursor\skills\web-acquisition",
+    "$env:USERPROFILE\.config\opencode\skills\web-acquisition"
 )
 
 foreach ($dst in $targets) {
@@ -113,16 +114,18 @@ foreach ($dst in $targets) {
     if (-not (Test-Path $parent)) {
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
     }
-    if (Test-Path $dst) {
-        $item = Get-Item $dst -Force
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            [IO.Directory]::Delete($dst) # Unlink old junction without touching source files
-        } else {
-            Remove-Item $dst -Recurse -Force
-        }
+    $item = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+    if ($null -ne $item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        [IO.Directory]::Delete($dst)
     }
-    New-Item -ItemType Junction -Path $dst -Target $src | Out-Null
-    Write-Host "[OK] $dst -> $src"
+    if (-not (Test-Path -LiteralPath $dst)) {
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+    }
+    & robocopy $src $dst /MIR /XD .git /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+    if ($LASTEXITCODE -ge 8) {
+        throw "robocopy failed for $dst with exit code $LASTEXITCODE"
+    }
+    Write-Host "[OK] $dst <= $src"
 }
 ```
 
