@@ -1,0 +1,6 @@
+interface:
+  display_name: "Web Acquisition"
+  short_description: "Explicit-invocation web data acquisition, protocol clients, streaming, and offline ETL"
+  default_prompt: "Run /web-acquisition triage on the target and ground all schemas in verified artifacts."
+policy:
+  allow_implicit_invocation: false

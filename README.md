@@ -4,49 +4,85 @@
 
 # web-acquisition
 
-An Agent Skill (`SKILL.md` + composable protocol, browser-stealth, request-signing, streaming, and ETL playbooks) for domain-agnostic, production-grade **web data acquisition**—covering TLS/HTTP2 protocol parity, hardened browser automation, JavaScript/WebAssembly request-signing reproduction, real-time WebSocket/SSE/gRPC-Web binary streams, and offline-testable ETL pipelines.
+An explicit-invocation Agent Skill (`SKILL.md` + composable HTTP/2 session, request-serialization, streaming, and offline ETL manuals + deterministic AST/Proxy scripts) for production-grade **web data acquisition**.
 
-It forces coding agents to build from verified network and document artifacts instead of fabricating endpoints, selectors, signing formulas, or wire layouts—enforcing deterministic escalation ladders, mandatory credential redaction, and phased verification gates before advancing.
+To prevent implicit context bloat or unintended background triggers, `web-acquisition` enforces manual-only activation (`disable-model-invocation: true` and `allow_implicit_invocation: false`). Load it on demand via `/web-acquisition` (Claude Code, Google Antigravity, Gemini CLI, Cursor, OpenCode) or `$web-acquisition` (OpenAI Codex CLI).
 
-## What It Enforces
+## Slash Command Modes
 
-When generating scrapers, protocol clients, JS signers, WebSocket consumers, or ETL parsers, LLMs fail in predictable ways (looping endlessly on blocked requests, leaking secrets into logs, hallucinating CSS selectors, or shipping untestable monoliths). `web-acquisition` turns those failure modes into explicit engineering gates:
+`/web-acquisition` (`$web-acquisition` in Codex CLI) avoids every built-in CLI slash command across Claude Code, Codex CLI, Gemini CLI, Antigravity, Cursor, and OpenCode, while supporting direct mode routing:
 
-- **Deterministic escalation ladder (2-attempt auto-escalation)**: Always starts at the lowest-overhead layer that retrieves valid data (`curl_cffi` direct HTTP before browser automation). If a layer fails to clear a block or match a signing vector after **2 targeted fix attempts**, it stops patching that tier and escalates cleanly:
-  - *Transport*: `Direct curl_cffi` -> `Hybrid Browser Token Harvester + Sticky Proxy` -> `Full Hardened Browser (Camoufox / Patchright)`
-  - *Signing*: `Pure Python Port` -> `Isolated Node.js Proxy Sandbox` -> `Live Browser RPC Bridge`
-- **Artifact-first & zero fabricated target data**: Prohibits inventing endpoints, query parameters, JSON keys, CSS selectors, cryptographic constants, or binary offsets. Requires at least one concrete artifact (`cURL`, HAR excerpt, raw JSON/HTML, WS hex/base64 frames, JS call-stack snippet, or local PDF) before coding, marks any inferred mapping `# UNVERIFIED`, and enforces flat module layouts (`client.py`, `session.py`, `signer.py`, `models.py`, `parser.py`, `storage.py`).
-- **Canonical data contracts, global pacing & mandatory redaction**: Shares strict Pydantic schemas across every layer—`IdentityProfile` (atomic binding of proxy env var, TLS profile, UA, `sec-ch-ua`, locale, timezone, cookie jar, TTL, and rate limits) and `RawSnapshot` (Phase 1 -> Phase 2 handoff envelope in `data/raw/`). Enforces per-identity concurrency caps, `max_rps` + jitter, split connect/read timeouts, bounded exponential backoff, structured error diagnostics (banning bare `except Exception: pass`), and strict `"[REDACTED]"` scrubbing of `Authorization`, `Cookie`, `Set-Cookie`, API tokens, and proxy `user:pass@` credentials before writing logs, metadata, or quarantine files.
-- **Three-layer composable routing**: Combines **Layer 1 Core** (`SKILL.md`), **Layer 2 Acquisition & Protocol** (Primary A `transport-and-stealth.md` for HTTP/WAF/SPA, Primary B `realtime-and-binary.md` for WS/SSE/gRPC-Web/binary streams, plus optional Add-on `js-signing-and-rpc.md` for dynamic request signing/payload decryption), and mandatory **Layer 3 ETL & Storage** (`etl-and-storage.md`) for every task.
-- **Transport parity, WAF triage & hardened browser stealth**: Aligns JA3/JA4/HTTP2 fingerprints with `curl_cffi` `AsyncSession`, enforces immutable `IdentityProfile` sticky-IP cookie affinity across Cloudflare, Akamai, DataDome, and PerimeterX, defaults to `camoufox` (C++-patched Firefox, zero CDP leak) with `patchright` strictly for Chromium-only APIs, bans fragile `playwright-stealth` shims, captures underlying network responses first, and abstracts challenge solving behind a `ChallengeSolver` protocol with a zero-cost local headed fallback.
-- **JS/WASM signing reproduction & golden-vector parity (`Gate 1A`)**: Localizes signing calls via DevTools Initiator/XHR breakpoints, cleans up Webpack/minified bundles programmatically with Babel AST passes before analysis, uses an ES6 `Proxy` dependency logger in a long-lived Node.js sidecar when needed, and requires byte-for-byte `pytest` parity against captured HAR golden vectors before live probing.
-- **Resilient real-time & binary stream decoding**: Classifies captured WS/SSE/gRPC-Web frames in strict order (sub-protocol framing -> `gzip`/`zlib`/raw deflate/`zstd`/`brotli` magic bytes -> struct/Protobuf/MessagePack/CBOR/BSON/JSON), enforces RFC 6455 + application heartbeats, stale-feed watchdogs, bounded backoff with subscription replay, sequence gap diagnostics with REST backfill hooks, and producer-consumer `asyncio.Queue` backpressure isolation.
-- **Pure offline ETL, Pydantic v2 quarantine & pluggable storage**: Keeps `parser.py` 100% network-free, prioritizes embedded SSR JSON (`__NEXT_DATA__`, `__NUXT__`, `application/ld+json`) before semantic `selectolax` selectors and `pdfplumber`+`pymupdf` tables with checksum reconciliation, validates strictly with Pydantic v2 (`ConfigDict(extra="ignore")`) routing schema drift to `QuarantineEntry` JSONL files rather than silent coercion, normalizes all timestamps to UTC and monetary values to `Decimal`, and supports three idempotent storage profiles (SQLite WAL upserts, point-in-time SQLite WAL + atomic `polars` Parquet, and SHA-256 content-addressed document archives) with `pipeline_checkpoints` resume.
-- **Phased execution & track-aware verification gates**: Advances strictly one Phase per turn (`Phase 0` triage -> conditional `Phase 1A` signing parity -> `Phase 1B` live capture probe with semantic non-empty / 3-frame stream assertions -> `Phase 2` offline `pytest` ETL + quarantine gate -> `Phase 3` idempotent batch resume or local mock WebSocket resilience suite), outputting a concise file tree, copy-pasteable verification command, and explicit failure/escalation triggers on every delivery.
+| Invocation | Target Workflow |
+| :--- | :--- |
+| `/web-acquisition triage <target>` | Run Phase 0 surface discovery (SSR JSON, feeds, direct endpoints), execute at most one bounded read-only probe for unauthenticated public URLs, and lock acquisition plus storage profiles |
+| `/web-acquisition http <target>` | Route to Layer 2A (`references/http-and-session.md`) for `curl_cffi` HTTP/2 consistency, `SessionProvider` lifecycle, or managed browser network capture |
+| `/web-acquisition sign <artifact>` | Route to Layer 2B (`references/js-signing-and-rpc.md`) for Babel AST cleanup, stateful `RequestMiddleware` reproduction, and Gate 1A golden-vector parity |
+| `/web-acquisition stream <target>` | Route to Layer 2C (`references/realtime-and-binary.md`) for WebSocket, SSE, gRPC-Web, and compressed/binary frame consumers |
+| `/web-acquisition etl <snapshot_or_doc>` | Route to Layer 3 (`references/etl-and-storage.md`) for network-free HTML/JSON/PDF parsing, Pydantic v2 quarantine, and SQLite WAL / Parquet storage |
+| `/web-acquisition oneshot <public_url_or_doc>` | Execute Fast-Track single-pass delivery (`Phase 0 + Phase 1B + Phase 2`) strictly for unauthenticated single-endpoint static HTML, JSON, or local PDF targets |
+
+## Execution Architecture
+
+```text
+Phase 0: Surface Discovery & Bounded Public Probe
+   │
+   ═══► GATE 0: Lock Protocol Track, Storage Profile & Grounded Artifacts
+   │
+   ├──► Phase 1A (Optional): RequestMiddleware Parity (Python ─► Node Sidecar ─► Browser RPC)
+   │       └──► GATE 1A: Offline Golden-Vector pytest Parity
+   │
+   ▼
+Phase 1B: Rate-Limited Acquisition & RawSnapshot Capture (Standalone or 128 MB Pack Segments)
+   │       ├── Semantic Sentinel Assertion (Content-Type + Domain Key + Count > 0)
+   │       └── Hard Gate-Stop (401/403/Verification ──► GateBlockedError ──► SessionProvider)
+   │
+   ▼
+Phase 2: Pure Network-Free ETL (selectolax / pdfplumber / pymupdf / Pydantic v2)
+   │       └──► GATE 2: Offline pytest + UTC/Decimal Fidelity + Malformed QuarantineEntry Routing
+   │
+   ▼
+Phase 3: Idempotent Persistence & Resilience
+           ├── Batch : SQLite WAL Upserts + Atomic Polars Parquet + crawl_frontier Queue
+           └── Stream: Mock WS Disconnect Replay + Sequence Gap Diagnostics + Bounded Queue Backpressure
+```
+
+## Core Engineering Pillars
+
+- **Manual-only activation & zero CLI command collisions**: Ships with `disable-model-invocation: true` (`SKILL.md`) and `policy.allow_implicit_invocation: false` (`agents/openai.yaml`), activating strictly when invoked via `/web-acquisition` or `$web-acquisition`.
+- **Cross-engine `IdentityProfile` validation**: Enforces browser family, major version, and `Sec-CH-UA` consistency at construction time via Pydantic v2 `@model_validator`—blocking protocol mismatches such as pairing Firefox user agents or cookies with Chrome TLS profiles.
+- **Clean `SessionProvider` & `GateBlockedError` boundary**: Decouples transport mechanics from credential and verification gates. Automated workers halt cleanly on `401`/`403`, login redirects, or interactive human-verification gates (`GateBlockedError`) and delegate session acquisition to a pluggable `SessionProvider` (pre-authorized cookie jars, visible-UI manual human login, or external enterprise providers).
+- **2-attempt auto-escalation circuit breaker**: Eliminates endless agent patch loops by escalating cleanly after 2 failed fix attempts across both transport (`Direct curl_cffi` -> `SessionProvider + Engine-Matched curl_cffi` -> `Managed Browser Response Capture`) and serialization (`Pure Python` -> `Node.js Sidecar` -> `Live Browser RPC`).
+- **Deterministic AST cleanup & proxy dependency tracing**: Bundles zero-eval Node.js utilities (`scripts/ast_cleanup.mjs` for literal unescaping, constant folding, and dead-branch pruning; `scripts/env_proxy_tracer.mjs` for recursive ES6 `Proxy` global access reporting) alongside a stateful `RequestMiddleware` contract with `on_response` header synchronization.
+- **Segmented pack snapshots & pure offline ETL**: Prevents NTFS and inode small-file exhaustion on high-volume crawls and streams via 128 MB append-only pack segments (`payload_offset` + `payload_length`), keeps `parser.py` 100% network-free, routes schema drift to `QuarantineEntry` JSONL logs, normalizes timestamps to UTC and monetary values to `Decimal`, and pairs linear `pipeline_checkpoints` with a two-stage `crawl_frontier` (`list -> detail`) SQLite WAL queue.
 
 ## Repository Layout
 
 ```text
 .
-├── LICENSE                                      # MIT License
+├── LICENSE
 ├── README.md
-├── SKILL.md                                     # Core rules: escalation ladder, anti-hallucination, IdentityProfile/RawSnapshot contracts, routing & phase gates
+├── SKILL.md
+├── agents/
+│   └── openai.yaml
 ├── assets/
-│   └── logo.png                                 # Project banner logo
-└── references/
-    ├── transport-and-stealth.md                 # Layer 2A — curl_cffi TLS/H2 parity, hybrid token harvesting, Camoufox/Patchright stealth, WAF matrix & ChallengeSolver
-    ├── js-signing-and-rpc.md                    # Layer 2B Add-on — Call-stack tracing, Webpack/Babel AST cleanup, 3-tier signing ladder (Python/Node Proxy/Browser RPC) & Gate 1A
-    ├── realtime-and-binary.md                   # Layer 2C — Wire-format classification (compression/Protobuf/MsgPack), resilient async WS/SSE/gRPC-Web & mock stream Gate 3
-    └── etl-and-storage.md                       # Layer 3 (Mandatory) — Offline RawSnapshot parsing, HTML/PDF extraction, Pydantic v2 QuarantineEntry, SQLite WAL & atomic Parquet
+│   └── logo.png
+├── references/
+│   ├── etl-and-storage.md
+│   ├── http-and-session.md
+│   ├── js-signing-and-rpc.md
+│   └── realtime-and-binary.md
+└── scripts/
+    ├── ast_cleanup.mjs
+    └── env_proxy_tracer.mjs
 ```
 
 ## Installation
 
 Repository: `https://github.com/Rockywei1/web-acquisition`
 
-Each one-command installer clones (or fast-forward updates) the skill into `~/.agents/skills/web-acquisition` and installs it across **Claude Code**, **OpenAI Codex CLI**, **Google Gemini CLI**, **Google Antigravity (IDE / App / CLI)**, **Cursor CLI**, and **OpenCode CLI** (symlinks on macOS/Linux; mirrored directories via `robocopy` on Windows).
+Each one-command installer clones (or fast-forward updates) the skill into `~/.agents/skills/web-acquisition` and installs only runtime skill files across **Claude Code**, **OpenAI Codex CLI**, **Google Gemini CLI**, **Google Antigravity (IDE / App / CLI)**, **Cursor CLI**, and **OpenCode CLI** (excluding `.git`, `assets/`, `README.md`, and `LICENSE`).
 
-### macOS & Linux (One-Command Install)
+### macOS & Linux
 
 ```bash
 bash -c '
@@ -61,20 +97,23 @@ fi
 
 for dst in \
   "$HOME/.claude/skills/web-acquisition" \
-  "$HOME/.cursor/skills/web-acquisition" \
-  "$HOME/.config/opencode/skills/web-acquisition" \
+  "$HOME/.codex/skills/web-acquisition" \
+  "$HOME/.gemini/skills/web-acquisition" \
   "$HOME/.gemini/antigravity/skills/web-acquisition" \
   "$HOME/.gemini/antigravity-cli/skills/web-acquisition" \
   "$HOME/.gemini/config/skills/web-acquisition" \
-  "$HOME/.codex/skills/web-acquisition"
+  "$HOME/.cursor/skills/web-acquisition" \
+  "$HOME/.config/opencode/skills/web-acquisition"
 do
-  mkdir -p "$(dirname "$dst")"
-  if [ -L "$dst" ]; then
-    rm "$dst"
-  elif [ -e "$dst" ]; then
-    rm -rf "$dst"
-  fi
-  ln -s "$src" "$dst"
+  rm -rf "$dst"
+  mkdir -p "$dst"
+  for item in "$src"/*; do
+    name="$(basename "$item")"
+    case "$name" in
+      assets|README.md|LICENSE) continue ;;
+    esac
+    ln -s "$item" "$dst/$name"
+  done
   printf "[OK] %s -> %s\n" "$dst" "$src"
 done
 '
@@ -121,7 +160,7 @@ foreach ($dst in $targets) {
     if (-not (Test-Path -LiteralPath $dst)) {
         New-Item -ItemType Directory -Path $dst -Force | Out-Null
     }
-    & robocopy $src $dst /MIR /XD .git /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+    & robocopy $src $dst /MIR /XD .git assets /XF README.md LICENSE /NFL /NDL /NJH /NJS /NC /NS | Out-Null
     if ($LASTEXITCODE -ge 8) {
         throw "robocopy failed for $dst with exit code $LASTEXITCODE"
     }
@@ -129,16 +168,20 @@ foreach ($dst in $targets) {
 }
 ```
 
-## Single-Default Tech Stack & Extending
+### Quick Install via `skills` CLI
 
-- **Pinned baseline (`Python 3.11+`, full Type Hints, `ruff` + `pyright` clean)**:
-  - *HTTP & TLS/H2 parity*: `curl_cffi` (`AsyncSession`) + `tenacity`
-  - *Hardened browser automation*: `camoufox` (primary, zero CDP leak), `patchright` (Chromium-only fallback)
-  - *Real-time & binary streaming*: `websockets` (or `curl_cffi` WebSocket when HTTP Upgrade requires TLS parity)
-  - *Parsing & schema validation*: `selectolax` (HTML), `pdfplumber` + `pymupdf` (PDF), `pydantic` v2 (schema & quarantine gate)
-  - *Idempotent storage*: Built-in `sqlite3` (WAL mode) + `polars` (atomic Parquet exports)
-  - *JS signing & AST cleanup (Add-on only)*: Node.js LTS + `@babel/parser`, `@babel/traverse`, `@babel/generator`
-- **Extending**: Add a new acquisition protocol, signing strategy, or storage playbook as a standalone file under `references/` and register its routing trigger in **Section 4** of [SKILL.md](SKILL.md). Keep every new reference aligned with the canonical `IdentityProfile` and `RawSnapshot` contracts so phases compose without field drift.
+```bash
+npx skills add Rockywei1/web-acquisition -g -y
+```
+
+## Pinned Tech Stack
+
+- **HTTP & TLS/H2 Consistency**: `curl_cffi` (`AsyncSession`) + `tenacity`
+- **Browser Automation & Network Capture**: `camoufox` (`AsyncCamoufox` with `asyncio.Lock` context serialization) or `patchright`
+- **Real-Time & Binary Streaming**: `websockets` (or `curl_cffi` `AsyncSession.ws_connect`)
+- **Parsing & Schema Gate**: `selectolax` (HTML), `pdfplumber` + `pymupdf` (PDF), `pydantic` v2 (`QuarantineEntry` routing)
+- **Idempotent Storage**: `sqlite3` (WAL mode + `crawl_frontier` queue) + `polars` 2.x (atomic Parquet exports)
+- **AST Cleanup & Proxy Tracing**: Node.js LTS + `@babel/parser`, `@babel/traverse`, `@babel/generator`, `@babel/types`
 
 ## License
 
