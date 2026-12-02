@@ -1,6 +1,6 @@
 # Reference: Request Serialization, AST Cleanup & Browser RPC (Layer 2B Add-on)
 
-Load this manual in Phase 0 whenever target requests require dynamically computed digests, serialized headers/parameters, or encoded request/response payloads produced in frontend JavaScript or WebAssembly. Executes as **Phase 1A** before Phase 1B live probing.
+Load this manual in Phase 0 whenever target requests require dynamically computed digests, serialized headers/parameters, or encoded request/response payloads produced in frontend JavaScript or WebAssembly. Executes as **Phase 1A** on the Stepwise Full Track before Phase 1B live probing.
 
 ## 1. Artifact Collection & Call-Stack Localization
 
@@ -15,7 +15,9 @@ Never guess serialization formulas, parameter ordering, or key derivation. Groun
 
 Do not feed raw 500KB+ minified bundles directly into model context:
 - **Module Extraction**: Isolate the specific bundler module (`webpackChunk*`, ESM chunk, or standalone closure) and its minimal helper dependency tree.
-- **Pre-Built Babel AST Pass**: Run [ast_cleanup.mjs](../scripts/ast_cleanup.mjs) (`node <skill_dir>/scripts/ast_cleanup.mjs raw_module.js clean_module.js`) to decode hex/unicode literals, fold static binary/unary constants, normalize computed member properties, and prune dead constant branches without executing untrusted code.
+- **Pre-Built Babel AST Pass**:
+  - If `@babel/parser` is not already installed in the target workspace or skill `scripts/` directory, install pinned dependencies once via `npm --prefix <skill_dir>/scripts install` (backed by [package.json](../scripts/package.json)).
+  - Run [ast_cleanup.mjs](../scripts/ast_cleanup.mjs) (`node <skill_dir>/scripts/ast_cleanup.mjs raw_module.js clean_module.js`) to decode hex/unicode literals, fold static binary/unary constants, normalize computed member properties, and prune dead constant branches without executing untrusted code.
 - **Bytecode Dispatcher / WebAssembly Detection**: When serialization executes inside a large virtualized switch-loop dispatcher or `.wasm` binary, skip manual line-by-line Python translation and route directly to Tier 2 or Tier 3.
 
 ## 3. Stateful `RequestMiddleware` Contract & Three-Tier Ladder
@@ -42,7 +44,7 @@ Obey the **2-Attempt Auto-Escalation Rule** across tiers:
 ### Tier 2 — Isolated Node.js Sidecar & Proxy Dependency Tracing
 - **Use when**: Extracted JS bundles or standalone `.wasm` modules depend on a bounded set of runtime globals (`window`, `navigator`, `location`, `crypto`, `URL`, `TextEncoder`).
 - **Implementation**:
-  1. Import `createTrackedEnv` from [env_proxy_tracer.mjs](../scripts/env_proxy_tracer.mjs) during local harness development to record every global property path read by the module instead of guessing stubs.
+  1. Run or import `createTrackedEnv` from [env_proxy_tracer.mjs](../scripts/env_proxy_tracer.mjs) (zero npm dependencies required) to record every global property path read by the module instead of guessing stubs.
   2. Populate deterministic stub values strictly aligned with the active `IdentityProfile` (`user_agent`, `locale`, `timezone_id`, target origin).
   3. Serve signing and `on_response` state updates over a **long-lived local Node.js sidecar** (newline-delimited JSON over `stdin`/`stdout` or `127.0.0.1` HTTP) rather than spawning a fresh `node` process per request.
 - **Hard Stop-Loss**: If **2 focused rounds** of stub refinement fail to match the golden test vectors, stop patching Tier 2 and escalate immediately to Tier 3.

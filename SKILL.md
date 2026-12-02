@@ -9,7 +9,7 @@ disable-model-invocation: true
 user-invocable: true
 license: MIT
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   short-description: Deterministic web data acquisition, protocol clients, stream consumers, and offline ETL
   slash-command: /web-acquisition
 ---
@@ -21,13 +21,14 @@ metadata:
 This skill disables implicit background auto-invocation (`disable-model-invocation: true` and `allow_implicit_invocation: false`). Activate it explicitly via `/web-acquisition` (Claude Code, Google Antigravity, Gemini CLI, Cursor, OpenCode) or `$web-acquisition` (OpenAI Codex CLI).
 
 - **Slash Command Mode Routing (`/web-acquisition [mode] [target]`)**:
-  When invoked with a leading mode keyword, route directly to the matching track after Phase 0 verification:
+  When invoked with a leading mode keyword, route directly to the matching track:
   - `triage <target>` — Run Phase 0 surface discovery, execute at most one read-only probe for unauthenticated public URLs, and lock acquisition plus storage profiles.
+  - `standard <target>` — Execute the **2-Turn Standard Track** for conventional REST, GraphQL, or paginated endpoints without dynamic JS request signing (`Turn 1: Phase 0 + Phase 1B` live capture; `Turn 2: Phase 2 + Phase 3` offline ETL, SQLite/Parquet persistence, and Gate 2/3 tests).
   - `http <target>` — Load [http-and-session.md](./references/http-and-session.md) for `curl_cffi` HTTP/2 consistency, `SessionProvider` lifecycle, or managed browser network capture.
-  - `sign <artifact>` — Load [js-signing-and-rpc.md](./references/js-signing-and-rpc.md) for AST cleanup, `RequestMiddleware` reproduction, and Gate 1A golden-vector parity.
+  - `sign <artifact>` — Load [js-signing-and-rpc.md](./references/js-signing-and-rpc.md) on the stepwise Full Track for AST cleanup, `RequestMiddleware` reproduction, and Gate 1A golden-vector parity.
   - `stream <target>` — Load [realtime-and-binary.md](./references/realtime-and-binary.md) for WebSocket, SSE, gRPC-Web, and binary/compressed frame consumers.
   - `etl <snapshot_or_doc>` — Load [etl-and-storage.md](./references/etl-and-storage.md) for network-free HTML/JSON/PDF parsing, Pydantic v2 quarantine, and SQLite WAL / Parquet storage.
-  - `oneshot <public_url_or_doc>` — Execute Fast-Track combined delivery (`Phase 0 + Phase 1B + Phase 2` in a single pass) strictly for unauthenticated single-endpoint static HTML, JSON, or local PDF targets.
+  - `oneshot <public_url_or_doc>` — Execute **1-Turn Fast-Track** delivery (`Phase 0 + Phase 1B + Phase 2` in one pass) strictly for unauthenticated single-endpoint static HTML, JSON, or local PDF targets.
 - **Authorized Scope & Hard Gate-Stop Boundary**:
   - Build deterministic, maintainable, decoupled acquisition pipelines for public web endpoints, self-hosted staging testbeds, and user-authorized data sources.
   - **Mandatory Stop-on-Gate**: Never attempt to compute, click through, wait out, or invoke external solvers for CAPTCHA, interactive human-verification widgets, proof-of-work challenges, MFA prompts, or unauthorized access controls. On `401`/`403`, login redirects, or verification interstitials, raise `GateBlockedError`, pause the profile, and delegate authentication to `SessionProvider` (external pre-authenticated session injection or visible-UI manual human completion).
@@ -48,7 +49,7 @@ This skill disables implicit background auto-invocation (`disable-model-invocati
 
 ## 3. Canonical Data Contracts
 
-All references and generated modules MUST use these exact Pydantic v2 contracts so modules compose without field drift or cross-engine protocol mismatch:
+All references and generated modules MUST use these exact Pydantic v2 contracts so modules compose without field drift or cross-engine protocol mismatch across `chrome*`, `edge*`, `firefox*`, and `safari*` profiles:
 
 ```python
 import re
@@ -74,17 +75,41 @@ class IdentityProfile(BaseModel):
         imp = self.tls_impersonate.lower()
         ua = self.user_agent
         if imp.startswith("firefox"):
-            if "Firefox/" not in ua or "Chrome/" in ua:
+            if "Firefox/" not in ua or "Chrome/" in ua or "Edg/" in ua:
                 raise ValueError("Firefox tls_impersonate requires a Firefox User-Agent")
             if self.sec_ch_ua is not None:
                 raise ValueError("Firefox does not emit Sec-CH-UA; sec_ch_ua must be None")
             ver_match, ua_match = re.match(r"^firefox(\d+)", imp), re.search(r"Firefox/(\d+)", ua)
+        elif imp.startswith("safari"):
+            if "Safari/" not in ua or "Version/" not in ua or any(t in ua for t in ("Chrome/", "Chromium/", "Firefox/", "Edg/")):
+                raise ValueError("Safari tls_impersonate requires a native Safari User-Agent")
+            if self.sec_ch_ua is not None:
+                raise ValueError("Safari does not emit Sec-CH-UA; sec_ch_ua must be None")
+            if "_ios" in imp and not ("iPhone" in ua or "iPad" in ua):
+                raise ValueError("iOS Safari tls_impersonate requires an iPhone/iPad User-Agent")
+            ver_match, ua_match = re.match(r"^safari(\d+)", imp), re.search(r"Version/(\d+)", ua)
+        elif imp.startswith("edge"):
+            if "Edg/" not in ua or "Chrome/" not in ua:
+                raise ValueError("Edge tls_impersonate requires a Chromium Edge User-Agent")
+            if not self.sec_ch_ua:
+                raise ValueError("Edge tls_impersonate requires a non-empty sec_ch_ua header")
+            ver_match, ua_match = re.match(r"^edge(\d+)", imp), re.search(r"Edg/(\d+)", ua)
+            expected_major = ver_match.group(1) if ver_match else (ua_match.group(1) if ua_match else None)
+            if expected_major and expected_major not in re.findall(r';v="(\d+)', self.sec_ch_ua):
+                raise ValueError("Edge sec_ch_ua major version must match tls_impersonate and User-Agent")
         elif imp.startswith("chrome"):
             if "Chrome/" not in ua or "Firefox/" in ua or "Edg/" in ua:
                 raise ValueError("Chrome tls_impersonate requires a standard Chrome User-Agent")
+            if not self.sec_ch_ua:
+                raise ValueError("Chrome tls_impersonate requires a non-empty sec_ch_ua header")
+            if ("_android" in imp) != ("Android" in ua):
+                raise ValueError("Chrome Android suffix must match Android token in User-Agent")
             ver_match, ua_match = re.match(r"^chrome(\d+)", imp), re.search(r"Chrome/(\d+)", ua)
+            expected_major = ver_match.group(1) if ver_match else (ua_match.group(1) if ua_match else None)
+            if expected_major and expected_major not in re.findall(r';v="(\d+)', self.sec_ch_ua):
+                raise ValueError("Chrome sec_ch_ua major version must match tls_impersonate and User-Agent")
         else:
-            ver_match = ua_match = None
+            raise ValueError(f"Unsupported tls_impersonate family: {self.tls_impersonate}")
         if ver_match and ua_match and ver_match.group(1) != ua_match.group(1):
             raise ValueError(
                 f"Major version mismatch: tls_impersonate={self.tls_impersonate} vs UA={ua_match.group(1)}"
@@ -125,34 +150,39 @@ Pin one default library per responsibility (Python 3.11+, strict type annotation
 - **Browser Automation & Network Capture**: `camoufox` (`AsyncCamoufox`) or `patchright` (when Chromium engine alignment with `chrome*` `curl_cffi` workers or Chromium-only APIs is required)
 - **Streaming**: `websockets` (or `curl_cffi` `AsyncSession.ws_connect` when Upgrade requires TLS/session alignment)
 - **Parsing & Validation**: `selectolax` (HTML), `pdfplumber` + `pymupdf` (PDF), `pydantic` v2
-- **Storage**: Built-in `sqlite3` (WAL mode) + `polars` (atomic Parquet exports)
-- **AST & Sidecar Helpers (Add-on only)**: Node.js LTS + `@babel/parser`, `@babel/traverse`, `@babel/generator`, `@babel/types` via [ast_cleanup.mjs](./scripts/ast_cleanup.mjs) and [env_proxy_tracer.mjs](./scripts/env_proxy_tracer.mjs)
+- **Storage**: Built-in `sqlite3` (WAL mode) + `polars` (atomic daily Parquet shards)
+- **AST & Sidecar Helpers (Add-on only)**: Node.js LTS + Babel 8 (`scripts/package.json`) via [ast_cleanup.mjs](./scripts/ast_cleanup.mjs) and [env_proxy_tracer.mjs](./scripts/env_proxy_tracer.mjs)
 
-## 6. Phased Execution & Track-Aware Verification Gates
+## 6. Three-Tier Execution Pacing & Verification Gates
 
-Advance one Phase per turn by default so unverified assumptions never cascade into downstream modules. Exception: `oneshot` mode (or single-endpoint unauthenticated static HTML/JSON/PDF tasks) may combine `Phase 0 + Phase 1B + Phase 2` once the initial sample is verified.
+Select the pacing tier matching target complexity in Phase 0 so routine APIs avoid unnecessary multi-turn round-trips while complex signing/streaming pipelines retain strict stage isolation:
+- **1-Turn Fast-Track (`oneshot`)**: Unauthenticated single-endpoint static HTML, JSON, or local PDF targets (`Phase 0 + Phase 1B + Phase 2` delivered together once the initial sample is verified).
+- **2-Turn Standard Track (`standard` — Default for REST/GraphQL/paginated endpoints without Phase 1A signing)**:
+  - *Turn 1 (`Phase 0 + Phase 1B`)*: Surface discovery, live `client.py` probe, and `RawSnapshot` capture passing Gate 1B.
+  - *Turn 2 (`Phase 2 + Phase 3`)*: Load [etl-and-storage.md](./references/etl-and-storage.md) and deliver network-free `models.py` + `parser.py` alongside idempotent `storage.py` passing Gate 2 and Gate 3.
+- **Stepwise Full Track (Default when [js-signing-and-rpc.md](./references/js-signing-and-rpc.md), browser-coupled sessions, or binary streams apply)**: Advance strictly one Phase per turn (`Phase 0` -> `Phase 1A` -> `Phase 1B` -> `Phase 2` -> `Phase 3`).
 
+### Phase Definitions & Gates
 - **Phase 0: Surface Discovery, Triage & Stack Selection**
-  - *Action*: Inspect available surfaces (SSR state, feeds, direct JSON), run at most one bounded read-only probe if given an unauthenticated public URL without samples, select Layer 2 Primary (+ Add-on if needed) and Layer 3 Storage Profile, and define business primary keys.
-  - *Gate 0*: Layers locked and core endpoints grounded in real artifacts with zero invented fields.
+  - *Gate 0*: Pacing tier, Layer 2 Primary (+ Add-on if needed), Layer 3 Storage Profile, and business primary keys locked against verified artifacts (or one bounded read-only public probe).
 - **Phase 1A (Conditional — Active ONLY with [js-signing-and-rpc.md](./references/js-signing-and-rpc.md)): Serialization Parity Gate**
-  - *Action*: Implement `signer.py` (`RequestMiddleware`) via pure Python, Node sidecar, or Browser RPC.
-  - *Gate 1A*: Offline `pytest` asserts byte-for-byte parity against captured HAR golden vectors (or single-request HTTP 200 semantic check for randomized IVs/nonces).
+  - *Gate 1A*: Offline `pytest` asserts byte-for-byte parity of `signer.py` (`RequestMiddleware`) against captured HAR golden vectors (or single-request HTTP 200 semantic check for randomized IVs/nonces).
 - **Phase 1B: Live Acquisition Probe & `RawSnapshot` Capture**
-  - *Action*: Implement `client.py` (and `session.py` `SessionProvider` if session state is required) with `IdentityProfile`, rate pacing, `GateBlockedError` circuit breaking, and secret redaction. Persist raw bytes + `RawSnapshot` metadata (standalone files for `< 1,000` items; append-only pack segments for high-volume/stream runs).
-  - *Gate 1B (HTTP / SPA / Doc)*: Returns HTTP 2xx AND passes a **semantic non-empty assertion** (expected `Content-Type`, domain sentinel key present, record count > 0, zero login/interstitial markers).
-  - *Gate 1B (Stream)*: Connects cleanly, persists at least 3 valid decoded frames as `RawSnapshot` entries, and completes at least one Ping/Pong cycle.
+  - *Gate 1B (HTTP / SPA / Doc)*: `client.py` returns HTTP 2xx AND passes a **semantic non-empty assertion** (expected `Content-Type`, domain sentinel key present, record count > 0, zero login/interstitial markers).
+  - *Gate 1B (Stream)*: Connects cleanly, persists at least 3 valid decoded frames via a single-writer `RawSnapshot` pack queue, and completes at least one Ping/Pong cycle.
 - **Phase 2: Pure Offline ETL & Quarantine Validation (Load [etl-and-storage.md](./references/etl-and-storage.md))**
-  - *Action*: Implement network-free `models.py` and `parser.py` reading `RawSnapshot` artifacts from disk.
-  - *Gate 2*: Offline `pytest` suite passes against saved snapshots, verifying UTC timestamp normalization, `Decimal` numeric fidelity, and `QuarantineEntry` routing on at least one malformed fixture.
-- **Phase 3: Resilience, Frontier Scheduling & Idempotent Storage**
-  - *Action*: Implement `storage.py`, `pipeline_checkpoints` / `crawl_frontier` scheduling, `SessionProvider.on_blocked` rotation/halt hooks, and CLI runner.
-  - *Gate 3 (Batch / HTTP / SPA / Doc)*: Two consecutive runs over the same window produce zero duplicate rows and clean checkpoint/frontier resume.
+  - *Gate 2*: Offline `pytest` passes against saved snapshots, verifying `payload_sha256`, UTC normalization, `Decimal` fidelity, and `QuarantineEntry` routing on at least one malformed fixture.
+- **Phase 3: Resilience, Lease-Safe Frontier Scheduling & Idempotent Storage**
+  - *Gate 3 (Batch / HTTP / SPA / Doc)*: Two consecutive runs over the same window produce zero duplicate records in both SQLite and deterministic daily Parquet shards, plus clean checkpoint and expired-lease recovery.
   - *Gate 3 (Stream)*: Local mock WebSocket `pytest` suite verifies disconnect backoff + subscription replay, sequence gap diagnostics, and bounded `asyncio.Queue` backpressure without heartbeat starvation.
 
-## 7. Output Contract
+## 7. Output Contract & Anti-Decay Invariant Checklist
 
-Every phase delivery MUST include:
-1. Concise file tree of modules created or modified in the current phase;
-2. One copy-pasteable local verification command (`pytest` or bounded probe CLI);
-3. Explicit failure modes (session expiry, `GateBlockedError` triggers, schema drift) and recovery/escalation paths.
+Every code delivery MUST verify these five anti-decay invariants before emitting code:
+1. Secret redaction (`"[REDACTED]"` headers/tokens and stripped proxy `user:pass@`) enforced across logs, `RawSnapshot`, and `QuarantineEntry`;
+2. `payload_sha256` verified in `parser.py` with zero networking imports;
+3. All four SQLite `PRAGMA` statements (`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `foreign_keys=ON`) set on connection init;
+4. Dedicated Single-Writer `asyncio.Queue` coroutine used whenever Append-Only Pack Mode is active;
+5. `lease_expires_at_utc` atomic stale-lease reclamation included whenever `crawl_frontier` is active.
+
+Conclude each delivery with: (1) concise file tree of created/modified modules, (2) one copy-pasteable verification command (`pytest` or probe CLI), and (3) explicit failure modes (`GateBlockedError`, TTL expiry, schema drift) plus recovery triggers.

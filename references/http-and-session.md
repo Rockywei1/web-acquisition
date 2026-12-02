@@ -6,10 +6,13 @@ Use this manual for HTTP/HTTPS endpoints, session-authenticated workflows, and c
 
 Use `curl_cffi.requests.AsyncSession` as the unified async HTTP client for standard REST, GraphQL, and HTTP/2 endpoints.
 
-- **Engine, TLS & Header Self-Consistency**:
+- **Engine, TLS & Protocol-Aware Header Consistency**:
   - Instantiate one long-lived `AsyncSession(impersonate=profile.tls_impersonate)` per `IdentityProfile` to reuse TLS sessions, HTTP/2 connections, and ALPN negotiation cleanly.
-  - Pin explicit versioned `tls_impersonate` identifiers verified against the installed `curl_cffi` build (such as `"chrome131"` or `"firefox133"`), ensuring `IdentityProfile.validate_protocol_consistency` confirms browser family, major version, and `sec_ch_ua` presence match `profile.user_agent`.
-  - Preserve header casing and relative ordering observed in captured HAR requests, and advertise only `Accept-Encoding` codecs supported by the active `curl_cffi` build.
+  - Pin explicit `tls_impersonate` identifiers verified against the installed `curl_cffi` build across `chrome*`, `edge*`, `firefox*`, or `safari*`, relying on `IdentityProfile.validate_protocol_consistency` to enforce browser family, major version, mobile suffix (`_android` / `_ios`), and `sec_ch_ua` alignment.
+  - **Protocol-Split Header Discipline**:
+    - On **HTTP/2 and HTTP/3** (RFC 9113 / RFC 9114), header field names are strictly lowercase on the wire; align **pseudo-header ordering** (`:method, :authority, :scheme, :path` for Chromium/Edge vs `:method, :path, :authority, :scheme` for Firefox/Safari) and regular header relative ordering rather than attempting uppercase header names.
+    - On **HTTP/1.1 endpoints and HTTP/1.1 WebSocket Upgrade handshakes** (RFC 6455), preserve both observed header name casing and relative header ordering from HAR artifacts.
+  - Advertise only `Accept-Encoding` codecs supported by the active `curl_cffi` build.
 - **Proxy, Timeout & Redaction Discipline**:
   - Resolve proxy URLs exclusively from `os.environ.get(profile.proxy_url_env)` at runtime and strip `user:pass@` credentials before emitting logs or error records.
   - Enforce explicit split `(connect_timeout, read_timeout)` tuples on every request.
@@ -40,9 +43,9 @@ class SessionProvider(Protocol):
 ```
 
 - **Strict Cross-Engine Handoff Parity**:
-  - When bootstrapping or exporting cookies from a browser session for reuse in `curl_cffi` workers, the browser engine family and major version MUST match `profile.tls_impersonate`:
-    - Pair Chromium (`patchright` / installed Chrome channel) sessions with matching `chrome*` `curl_cffi` profiles.
-    - Pair Firefox (`camoufox`) sessions ONLY with matching `firefox*` `curl_cffi` profiles (`sec_ch_ua=None`). Never pass cookies minted in Firefox into a `chrome*` `curl_cffi` session.
+  - When exporting cookies from a browser session for reuse in `curl_cffi` workers, the browser engine family and major version MUST match `profile.tls_impersonate`:
+    - Pair Chromium (`patchright` / installed Chrome or Edge channel) sessions strictly with matching `chrome*` or `edge*` `curl_cffi` profiles and matching `sec_ch_ua` major versions.
+    - Pair Firefox (`camoufox`) sessions strictly with matching `firefox*` `curl_cffi` profiles (`sec_ch_ua=None`). Never pass cookies minted in Firefox into a `chrome*`, `edge*`, or `safari*` `curl_cffi` session.
 - **Atomic `IdentityProfile` Affinity**:
   - Bind `(proxy_url_env, tls_impersonate, user_agent, sec_ch_ua, cookies_path, locale, timezone_id)` as an indivisible unit. Never reuse session cookies across mismatched proxy exit IPs or different `tls_impersonate` profiles.
 - **Gate-Stop & Human-in-the-Loop Handoff**:

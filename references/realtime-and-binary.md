@@ -24,10 +24,10 @@ Never guess binary frame layouts. Require 2–3 captured raw frames (Hex or Base
 
 Every production stream consumer MUST implement these five reliability controls rather than a bare `while True: await ws.recv()` loop:
 
-- **Handshake Alignment, Redaction & Segmented Pack Storage**:
-  - Supply required `Origin`, `User-Agent`, sub-protocols, and cookies from `IdentityProfile.cookies_path` during HTTP Upgrade.
-  - Default to `websockets`; switch to `curl_cffi` `AsyncSession.ws_connect` when the Upgrade handshake requires TLS/HTTP2 alignment with `IdentityProfile.tls_impersonate`.
-  - Redact secrets per `SKILL.md` Section 2 and persist raw frames using **Append-Only Pack Mode** (`pack-<NNNN>.bin` + `.meta.jsonl` with `payload_offset` and `payload_length`, defined in [etl-and-storage.md](./etl-and-storage.md)) to avoid creating millions of tiny files on disk.
+- **Handshake Alignment, Redaction & Single-Writer Pack Storage**:
+  - Supply required `Origin`, `User-Agent`, sub-protocols, and cookies from `IdentityProfile.cookies_path` during the RFC 6455 HTTP/1.1 Upgrade handshake, preserving both observed header name casing and header ordering (or lowercase pseudo-header ordering on RFC 8441 HTTP/2 extended CONNECT).
+  - Default to `websockets`; switch to `curl_cffi` `AsyncSession.ws_connect` when the Upgrade handshake requires TLS/ALPN alignment with `IdentityProfile.tls_impersonate`.
+  - Redact secrets per `SKILL.md` Section 2 and route raw frames through a **single dedicated pack-writer coroutine** writing `pack-<NNNN>.bin` + `.meta.jsonl` (`payload_offset` + `payload_length`, defined in [etl-and-storage.md](./etl-and-storage.md)) so concurrent channels never interleave byte offsets or create millions of tiny files.
 - **Dual Keepalive & Stale Feed Watchdog**:
   - Enable RFC 6455 Ping/Pong (`ping_interval`, `ping_timeout`) AND handle application-level heartbeat frames (such as JSON ping/pong messages) when required by the protocol.
   - Record `last_message_monotonic` on every frame; force-close and reconnect if silence exceeds `stale_timeout_s` so half-open TCP sockets never hang silently.
@@ -39,13 +39,13 @@ Every production stream consumer MUST implement these five reliability controls 
   - When `received_seq > expected_seq`, emit structured gap diagnostics `(channel, expected_seq, received_seq, detected_at_utc)` and trigger an optional async REST backfill callback if historical endpoints exist.
 - **Producer-Consumer Isolation & Backpressure**:
   - Keep the socket reader coroutine minimal: stamp `fetched_at_utc` and push raw frames into a bounded `asyncio.Queue(maxsize=1000)`.
-  - Run decompression, Pydantic validation, pack-file writes, and SQLite/Parquet persistence in a separate consumer coroutine so disk I/O never starves WebSocket heartbeats.
+  - Run pack-file serialization, decompression, Pydantic validation, and SQLite/Parquet persistence in downstream consumer/writer coroutines so disk I/O never starves WebSocket heartbeats.
   - Handle `QueueFull` explicitly with a structured drop/backpressure counter and alert threshold rather than unbounded memory growth.
 
 ## 3. Stream Verification Gates (Substitutes Batch Gate 1B & Gate 3)
 
 - **Gate 1B (Live Capture Probe)**:
-  - Connect cleanly, persist at least 3 valid decoded frames into a `RawSnapshot` pack segment under `data/raw/<source>/`, and verify at least one keepalive Ping/Pong cycle succeeds.
+  - Connect cleanly, persist at least 3 valid decoded frames via the single-writer `RawSnapshot` pack queue under `data/raw/<source>/`, and verify at least one keepalive Ping/Pong cycle succeeds.
 - **Gate 3 (Local Mock Resilience Suite)**:
   - Provide deterministic `pytest` tests (`tests/test_stream.py`) against a local `127.0.0.1` mock WebSocket server verifying:
     1. Forced server disconnect triggers bounded backoff reconnect and automatic subscription replay;

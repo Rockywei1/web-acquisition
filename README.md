@@ -10,50 +10,51 @@ To prevent implicit context bloat or unintended background triggers, `web-acquis
 
 ## Slash Command Modes
 
-`/web-acquisition` (`$web-acquisition` in Codex CLI) avoids every built-in CLI slash command across Claude Code, Codex CLI, Gemini CLI, Antigravity, Cursor, and OpenCode, while supporting direct mode routing:
+`/web-acquisition` (`$web-acquisition` in Codex CLI) avoids every built-in CLI slash command across Claude Code, Codex CLI, Gemini CLI, Antigravity, Cursor, and OpenCode, while supporting three-tier execution pacing and direct mode routing:
 
 | Invocation | Target Workflow |
 | :--- | :--- |
-| `/web-acquisition triage <target>` | Run Phase 0 surface discovery (SSR JSON, feeds, direct endpoints), execute at most one bounded read-only probe for unauthenticated public URLs, and lock acquisition plus storage profiles |
+| `/web-acquisition triage <target>` | Run Phase 0 surface discovery (SSR JSON, feeds, direct endpoints), execute at most one bounded read-only probe for unauthenticated public URLs, and lock pacing, protocol, and storage profiles |
+| `/web-acquisition standard <target>` | Run the **2-Turn Standard Track** for conventional REST, GraphQL, or paginated APIs without Phase 1A signing (`Turn 1: Phase 0 + 1B` live capture; `Turn 2: Phase 2 + 3` offline ETL, SQLite/Parquet storage, and Gate 2/3 tests) |
 | `/web-acquisition http <target>` | Route to Layer 2A (`references/http-and-session.md`) for `curl_cffi` HTTP/2 consistency, `SessionProvider` lifecycle, or managed browser network capture |
-| `/web-acquisition sign <artifact>` | Route to Layer 2B (`references/js-signing-and-rpc.md`) for Babel AST cleanup, stateful `RequestMiddleware` reproduction, and Gate 1A golden-vector parity |
+| `/web-acquisition sign <artifact>` | Route to Layer 2B (`references/js-signing-and-rpc.md`) on the Stepwise Full Track for Babel AST cleanup, stateful `RequestMiddleware` reproduction, and Gate 1A golden-vector parity |
 | `/web-acquisition stream <target>` | Route to Layer 2C (`references/realtime-and-binary.md`) for WebSocket, SSE, gRPC-Web, and compressed/binary frame consumers |
 | `/web-acquisition etl <snapshot_or_doc>` | Route to Layer 3 (`references/etl-and-storage.md`) for network-free HTML/JSON/PDF parsing, Pydantic v2 quarantine, and SQLite WAL / Parquet storage |
-| `/web-acquisition oneshot <public_url_or_doc>` | Execute Fast-Track single-pass delivery (`Phase 0 + Phase 1B + Phase 2`) strictly for unauthenticated single-endpoint static HTML, JSON, or local PDF targets |
+| `/web-acquisition oneshot <public_url_or_doc>` | Run the **1-Turn Fast-Track** (`Phase 0 + Phase 1B + Phase 2` in one pass) strictly for unauthenticated single-endpoint static HTML, JSON, or local PDF targets |
 
 ## Execution Architecture
 
 ```text
-Phase 0: Surface Discovery & Bounded Public Probe
+Phase 0: Surface Discovery, Pacing Selection (oneshot | standard | full) & Public Probe
    │
-   ═══► GATE 0: Lock Protocol Track, Storage Profile & Grounded Artifacts
+   ═══► GATE 0: Lock Pacing Tier, Protocol Track, Storage Profile & Grounded Artifacts
    │
-   ├──► Phase 1A (Optional): RequestMiddleware Parity (Python ─► Node Sidecar ─► Browser RPC)
+   ├──► Phase 1A (Full Track / sign): RequestMiddleware Parity (Python ─► Node Sidecar ─► Browser RPC)
    │       └──► GATE 1A: Offline Golden-Vector pytest Parity
    │
    ▼
-Phase 1B: Rate-Limited Acquisition & RawSnapshot Capture (Standalone or 128 MB Pack Segments)
+Phase 1B: Rate-Limited Acquisition & RawSnapshot Capture (Standalone or Single-Writer 128 MB Packs)
    │       ├── Semantic Sentinel Assertion (Content-Type + Domain Key + Count > 0)
    │       └── Hard Gate-Stop (401/403/Verification ──► GateBlockedError ──► SessionProvider)
    │
    ▼
-Phase 2: Pure Network-Free ETL (selectolax / pdfplumber / pymupdf / Pydantic v2)
+Phase 2: Pure Network-Free ETL (selectolax / pdfplumber / pymupdf / Pydantic v2 + SHA-256 Check)
    │       └──► GATE 2: Offline pytest + UTC/Decimal Fidelity + Malformed QuarantineEntry Routing
    │
    ▼
-Phase 3: Idempotent Persistence & Resilience
-           ├── Batch : SQLite WAL Upserts + Atomic Polars Parquet + crawl_frontier Queue
+Phase 3: Idempotent Persistence & Crash-Safe Resilience
+           ├── Batch : SQLite WAL Upserts + Daily Atomic Parquet + Lease-Safe crawl_frontier
            └── Stream: Mock WS Disconnect Replay + Sequence Gap Diagnostics + Bounded Queue Backpressure
 ```
 
 ## Core Engineering Pillars
 
-- **Manual-only activation & zero CLI command collisions**: Ships with `disable-model-invocation: true` (`SKILL.md`) and `policy.allow_implicit_invocation: false` (`agents/openai.yaml`), activating strictly when invoked via `/web-acquisition` or `$web-acquisition`.
-- **Cross-engine `IdentityProfile` validation**: Enforces browser family, major version, and `Sec-CH-UA` consistency at construction time via Pydantic v2 `@model_validator`—blocking protocol mismatches such as pairing Firefox user agents or cookies with Chrome TLS profiles.
+- **Manual-only activation & three-tier execution pacing**: Ships with `disable-model-invocation: true` (`SKILL.md`) and `policy.allow_implicit_invocation: false` (`agents/openai.yaml`). Matches workflow ceremony to task complexity via `oneshot` (1 turn), `standard` (2 turns for routine paginated APIs, paired with a 5-point anti-decay invariant checklist), and stepwise `full` mode.
+- **Full-matrix `IdentityProfile` validation & protocol-split header rules**: Validates browser family, major version, mobile suffix (`_android` / `_ios`), and `Sec-CH-UA` presence plus version parity across `chrome*`, `edge*`, `firefox*`, and `safari*` profiles via Pydantic v2. Distinguishes HTTP/2 pseudo-header ordering (lowercase wire names per RFC 9113) from HTTP/1.1 and RFC 6455 WebSocket Upgrade header casing preservation.
 - **Clean `SessionProvider` & `GateBlockedError` boundary**: Decouples transport mechanics from credential and verification gates. Automated workers halt cleanly on `401`/`403`, login redirects, or interactive human-verification gates (`GateBlockedError`) and delegate session acquisition to a pluggable `SessionProvider` (pre-authorized cookie jars, visible-UI manual human login, or external enterprise providers).
 - **2-attempt auto-escalation circuit breaker**: Eliminates endless agent patch loops by escalating cleanly after 2 failed fix attempts across both transport (`Direct curl_cffi` -> `SessionProvider + Engine-Matched curl_cffi` -> `Managed Browser Response Capture`) and serialization (`Pure Python` -> `Node.js Sidecar` -> `Live Browser RPC`).
-- **Deterministic AST cleanup & proxy dependency tracing**: Bundles zero-eval Node.js utilities (`scripts/ast_cleanup.mjs` for literal unescaping, constant folding, and dead-branch pruning; `scripts/env_proxy_tracer.mjs` for recursive ES6 `Proxy` global access reporting) alongside a stateful `RequestMiddleware` contract with `on_response` header synchronization.
-- **Segmented pack snapshots & pure offline ETL**: Prevents NTFS and inode small-file exhaustion on high-volume crawls and streams via 128 MB append-only pack segments (`payload_offset` + `payload_length`), keeps `parser.py` 100% network-free, routes schema drift to `QuarantineEntry` JSONL logs, normalizes timestamps to UTC and monetary values to `Decimal`, and pairs linear `pipeline_checkpoints` with a two-stage `crawl_frontier` (`list -> detail`) SQLite WAL queue.
+- **Deterministic AST cleanup & proxy dependency tracing**: Bundles pinned Babel 8 dependencies (`scripts/package.json`) with `scripts/ast_cleanup.mjs` (literal unescaping, constant folding, dead-branch pruning) and zero-dependency `scripts/env_proxy_tracer.mjs` (recursive ES6 `Proxy` global access reporting) alongside a stateful `RequestMiddleware` contract supporting `on_response` header synchronization.
+- **Single-writer pack snapshots, lease-safe frontier & daily Parquet shards**: Serializes 128 MB append-only pack writes through a dedicated single-writer `asyncio.Queue` coroutine to prevent offset corruption, reclaims crashed worker tasks via `lease_expires_at_utc` in `crawl_frontier`, and exports deterministic `day=DD.parquet` shards from deduplicated SQLite WAL rows to eliminate monthly write amplification while preserving Gate 3 re-run idempotency.
 
 ## Repository Layout
 
@@ -73,7 +74,8 @@ Phase 3: Idempotent Persistence & Resilience
 │   └── realtime-and-binary.md
 └── scripts/
     ├── ast_cleanup.mjs
-    └── env_proxy_tracer.mjs
+    ├── env_proxy_tracer.mjs
+    └── package.json
 ```
 
 ## Installation
@@ -180,8 +182,8 @@ npx skills add Rockywei1/web-acquisition -g -y
 - **Browser Automation & Network Capture**: `camoufox` (`AsyncCamoufox` with `asyncio.Lock` context serialization) or `patchright`
 - **Real-Time & Binary Streaming**: `websockets` (or `curl_cffi` `AsyncSession.ws_connect`)
 - **Parsing & Schema Gate**: `selectolax` (HTML), `pdfplumber` + `pymupdf` (PDF), `pydantic` v2 (`QuarantineEntry` routing)
-- **Idempotent Storage**: `sqlite3` (WAL mode + `crawl_frontier` queue) + `polars` 2.x (atomic Parquet exports)
-- **AST Cleanup & Proxy Tracing**: Node.js LTS + `@babel/parser`, `@babel/traverse`, `@babel/generator`, `@babel/types`
+- **Idempotent Storage**: `sqlite3` (WAL mode + lease-safe `crawl_frontier` queue) + `polars` 2.x (atomic `day=DD.parquet` shards)
+- **AST Cleanup & Proxy Tracing**: Node.js LTS + `@babel/parser`, `@babel/traverse`, `@babel/generator`, `@babel/types` (`scripts/package.json`)
 
 ## License
 

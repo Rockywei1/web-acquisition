@@ -2,11 +2,14 @@
 
 All acquisition tracks route captured `RawSnapshot` artifacts through this layer before persistence or downstream consumption.
 
-## 1. Offline Snapshot Consumption & Pack Storage Modes
+## 1. Offline Snapshot Consumption & Single-Writer Pack Mode
 
 - `parser.py` MUST NOT import networking or browser packages (`curl_cffi`, `httpx`, `requests`, `websockets`, `playwright`, `camoufox`, `patchright`).
 - Every parser entry point accepts a `RawSnapshot` envelope and reads unmodified payload bytes from `snapshot.payload_path` (reading the full file when `snapshot.payload_offset is None`, or seeking to `snapshot.payload_offset` and reading `snapshot.payload_length` bytes in Append-Only Pack Mode), verifying `snapshot.payload_sha256` before returning `(list[TargetModel], list[QuarantineEntry])`.
-- Use **Standalone File Mode** (`data/raw/<source>/<snapshot_id>.bin` + `.meta.json`) for `< 1,000` artifacts or standalone PDFs. Use **Append-Only Pack Mode** (`data/raw/<source>/<YYYY-MM-DD>/pack-<NNNN>.bin` rolled at 128 MB + `.meta.jsonl`) for `>= 1,000` records or streaming feeds to prevent NTFS/inode small-file exhaustion.
+- **Storage Mode Selection & Single-Writer Serialization**:
+  - Use **Standalone File Mode** (`data/raw/<source>/<snapshot_id>.bin` + `.meta.json`) for `< 1,000` artifacts or standalone PDFs.
+  - Use **Append-Only Pack Mode** (`data/raw/<source>/<YYYY-MM-DD>/pack-<NNNN>.bin` rolled at 128 MB + `.meta.jsonl`) for `>= 1,000` records or streaming feeds to prevent NTFS/inode small-file exhaustion.
+  - **Single-Writer Invariant**: Never write to a pack file concurrently from multiple coroutines or processes. Producer coroutines MUST push `(metadata, raw_bytes)` items into a bounded `asyncio.Queue` drained by **exactly one dedicated writer coroutine** (with an OS file lock if multiple processes run) that sequentially executes `offset = fh.tell() -> fh.write(raw_bytes) -> fh.flush() -> meta_fh.write(...)` and handles 128 MB file rotation atomically.
 - Derive `ingested_at_utc` / `available_ts_utc` strictly from `snapshot.fetched_at_utc` so offline parser replays remain 100% deterministic.
 
 ## 2. Static HTML & Document Extraction Rules
@@ -55,14 +58,14 @@ Select the profile matching the target domain in Phase 0:
 - **Point-in-Time Discipline**: Record dual UTC timestamps whenever publication lag exists:
   - `event_ts_utc`: Underlying event or reporting period timestamp.
   - `available_ts_utc`: Bound to `snapshot.fetched_at_utc` to prevent look-ahead bias in backtests.
-- **Engines**:
-  - Live incremental writes: SQLite WAL with `PRIMARY KEY (source, symbol, event_ts_utc)`.
-  - Analytical archive: Partitioned Parquet (`data/parquet/<source>/<symbol>/year=YYYY/month=MM/part.parquet`) written via `polars` (2.x strict schema) using a temporary file plus atomic `os.replace()`.
+- **Idempotent Engines (Zero Write Amplification & Zero Re-Run Duplicates)**:
+  - Primary deduplicated store: SQLite WAL with `PRIMARY KEY (source, symbol, event_ts_utc)` (`INSERT ... ON CONFLICT DO UPDATE`).
+  - Analytical archive: Deterministic daily Parquet shards (`data/parquet/<source>/<symbol>/year=YYYY/month=MM/day=DD.parquet`) exported from the deduplicated SQLite rows for only the touched UTC dates via `polars` (2.x strict schema) using a temporary file plus atomic `os.replace()`. Never use random `<batch_id>` Parquet filenames (which duplicate records across re-runs and break Gate 3) or monolithic monthly files (which cause full-month read-rewrite amplification).
 
 ### Profile C — Document & Text Archives (Reports, Filings, Articles)
 - **Deduplication**: Content-addressed by `payload_sha256` with metadata indexed in SQLite and immutable extracted artifacts committed via atomic rename.
 
-## 5. SQLite Baseline, Cursor Checkpoints & Two-Stage Frontier Queue
+## 5. SQLite Baseline, Cursor Checkpoints & Lease-Safe Frontier Queue
 
 Initialize every SQLite connection with:
 
@@ -73,7 +76,7 @@ PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
 ```
 
-Use `pipeline_checkpoints` for linear cursor/page endpoints, and `crawl_frontier` for multi-stage `list -> detail` fan-out so failed or gate-blocked detail URLs retry or pause independently without rolling back list cursors:
+Use `pipeline_checkpoints` for linear cursor/page endpoints, and `crawl_frontier` with explicit lease expiration (`lease_owner` + `lease_expires_at_utc`) for multi-stage `list -> detail` fan-out so crashed workers never strand tasks in `'leased'` state permanently:
 
 ```sql
 CREATE TABLE IF NOT EXISTS pipeline_checkpoints (
@@ -91,11 +94,15 @@ CREATE TABLE IF NOT EXISTS crawl_frontier (
     parent_key TEXT,
     target_url TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'leased', 'done', 'failed', 'blocked')),
+    lease_owner TEXT,
+    lease_expires_at_utc TEXT,
     attempt_count INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     updated_at_utc TEXT NOT NULL,
     PRIMARY KEY (source, task_key)
 );
 
-CREATE INDEX IF NOT EXISTS idx_frontier_poll ON crawl_frontier (source, state, stage);
+CREATE INDEX IF NOT EXISTS idx_frontier_claim ON crawl_frontier (source, state, lease_expires_at_utc, stage);
 ```
+
+Claim tasks atomically inside `BEGIN IMMEDIATE` using `WHERE source = :source AND (state = 'pending' OR (state = 'leased' AND lease_expires_at_utc < :now_utc))` so expired worker leases are automatically reclaimed on startup and during polling.

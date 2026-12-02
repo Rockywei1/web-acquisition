@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const [, , inputPath, outputPath] = process.argv;
 if (!inputPath || !outputPath) {
@@ -8,6 +9,7 @@ if (!inputPath || !outputPath) {
   process.exit(1);
 }
 
+const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const cwdRequire = createRequire(path.join(process.cwd(), "package.json"));
 const localRequire = createRequire(import.meta.url);
 
@@ -15,7 +17,14 @@ function loadDep(pkgName) {
   try {
     return cwdRequire(pkgName);
   } catch {
-    return localRequire(pkgName);
+    try {
+      return localRequire(pkgName);
+    } catch {
+      process.stderr.write(
+        `Missing dependency "${pkgName}". Install once via: npm --prefix "${scriptsDir}" install\n`
+      );
+      process.exit(1);
+    }
   }
 }
 
